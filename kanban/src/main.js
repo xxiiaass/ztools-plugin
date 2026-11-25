@@ -1,6 +1,6 @@
-import { insertIndex } from './select.js?v=26'
-import { applyLocal, applyRemote, emptyState, failImport, finishImport, flush, settle } from './state.js?v=26'
-import { viewModel } from './view.js?v=26'
+import { insertIndex } from './select.js?v=29'
+import { applyLocal, applyRemote, emptyState, failImport, finishImport, flush, settle } from './state.js?v=29'
+import { viewModel } from './view.js?v=29'
 
 const app = document.querySelector('#app')
 let state = emptyState()
@@ -19,6 +19,8 @@ let ui = {
   tagLook: '',
   tagDraft: { style: 'blue', font: 'sans' },
   backupNote: '',
+  dueOpen: false,
+  dueDraft: { date: '', time: '' },
   composer: null,
 }
 
@@ -27,7 +29,7 @@ function id() {
 }
 
 function persist() {
-  window.__bridge?.save?.({ state, settings, projectId: ui.projectId, sort: ui.sort })
+  window.__bridge?.save?.({ state, settings, projectId: ui.projectId, sort: ui.sort, filter: ui.filter })
 }
 
 function backupNow() {
@@ -198,6 +200,7 @@ function paint() {
     ${open ? detail(open, snap) : ''}
   `
   placeMenu()
+  placeDuePop()
   applyScroll(saved)
   requestAnimationFrame(() => {
     applyScroll(saved)
@@ -235,7 +238,7 @@ function cardView(card) {
   const subs = card.subtaskLines.map((line) => `<div class="sub">· ${escape(line)}</div>`).join('')
   const more = card.subtaskMore ? `<div class="sub">还有 ${card.subtaskMore} 个</div>` : ''
   const tags = (card.tags || []).map((tag) => `<span class="${tagClass(tag)}">${escape(tag.name)}</span>`).join('')
-  return `<article class="card" draggable="${ui.sort.key === 'manual' ? 'true' : 'false'}" data-card="${card.id}" data-list="${card.listId}">
+  return `<article class="card" draggable="true" data-card="${card.id}" data-list="${card.listId}">
     <button type="button" class="edge" data-menu="pri:${card.id}"><i style="background:${card.edgeColor || 'transparent'}"></i></button>
     <div class="main">
       <div class="line">
@@ -389,8 +392,22 @@ function detail(card, snap) {
     <div class="detail-top"><button type="button" class="detail-close" data-act="close">关闭</button></div>
     <input id="card-title" class="detail-title" value="${escape(card.title)}">
     <div class="field-row"><span>完成</span><button type="button" class="box ${card.done ? 'on' : ''}" data-act="toggle" data-card="${card.id}"></button></div>
-    <div class="field-row"><span>优先级</span><button type="button" class="pri-chip pri-${card.priority || 'normal'}" data-menu="pri:${card.id}">${PRI_LABEL[card.priority] || '普通'}</button></div>
-    <div class="field-row"><span>到期</span><input id="card-due" type="datetime-local" value="${toLocal(card.dueAt)}"></div>
+    <div class="field-row"><span>优先级</span><button type="button" class="pri-chip ${card.done ? 'pri-done' : 'pri-' + (card.priority || 'normal')}" data-menu="pri:${card.id}">${PRI_LABEL[card.priority] || '普通'}</button></div>
+    <div class="field-row"><span>到期</span>
+      <div class="due-edit">
+        <button type="button" class="due-face" data-act="open-due">${escape(dueLabel(card.dueAt))}</button>
+        ${ui.dueOpen ? `<div class="due-pop">
+          <label for="due-date">日期</label>
+          <input id="due-date" type="date" value="${escape(ui.dueDraft.date)}">
+          <label for="due-time">时间</label>
+          <input id="due-time" type="time" value="${escape(ui.dueDraft.time)}">
+          <div class="composer-actions">
+            <button type="button" class="btn-cancel" data-act="cancel-due">取消</button>
+            <button type="button" class="btn-ok ready" data-act="save-due">确定</button>
+          </div>
+        </div>` : ''}
+      </div>
+    </div>
     <div class="field-row"><span>项目</span><select id="card-project">${snap.projects.map((project) =>
       `<option value="${project.id}" ${listProject(snap, card.listId) === project.id ? 'selected' : ''}>${escape(project.name)}</option>`).join('')}</select></div>
     <div class="field-row"><span>列表</span><select id="card-list">${snap.lists.filter((list) => list.projectId === listProject(snap, card.listId)).map((list) =>
@@ -563,6 +580,34 @@ function listProject(snap, listId) {
   return snap.lists.find((list) => list.id === listId)?.projectId || ''
 }
 
+function dueParts(iso) {
+  const local = toLocal(iso)
+  if (!local) return { date: '', time: '' }
+  const [date, time] = local.split('T')
+  return { date, time: time || '' }
+}
+
+function dueLabel(iso) {
+  const parts = dueParts(iso)
+  if (!parts.date) return '选择时间'
+  const [year, month, day] = parts.date.split('-')
+  return `${year}/${month}/${day} ${parts.time}`
+}
+
+function placeDuePop() {
+  const face = app.querySelector('.due-face')
+  const pop = app.querySelector('.due-pop')
+  if (!face || !pop) return
+  const rect = face.getBoundingClientRect()
+  const width = Math.max(rect.width, 240)
+  let left = rect.left
+  if (left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width
+  pop.style.position = 'fixed'
+  pop.style.top = `${rect.bottom + 6}px`
+  pop.style.left = `${Math.max(8, left)}px`
+  pop.style.width = `${width}px`
+}
+
 function toLocal(iso) {
   if (!iso) return ''
   const date = new Date(iso)
@@ -621,6 +666,7 @@ app.addEventListener('click', (event) => {
   }
   if (actName === 'open') {
     if (ui.openCardId !== button.dataset.card) ui.commentImages = []
+    ui.dueOpen = false
     ui.openCardId = button.dataset.card
     paint()
     return
@@ -644,17 +690,33 @@ app.addEventListener('click', (event) => {
   if (actName === 'set-pri') { closeMenu(); act({ id: id(), type: 'card.patch', payload: { id: button.dataset.card, priority: button.dataset.value } }); return }
   if (actName === 'filter-pri') {
     ui.filter.priority = ui.filter.priority === button.dataset.value ? '' : button.dataset.value
-    paint(); return
+    paint(); persist(); return
   }
   if (actName === 'filter-done') {
     ui.filter.done = ui.filter.done === button.dataset.value ? '' : button.dataset.value
-    paint(); return
+    paint(); persist(); return
   }
   if (actName === 'filter-tag') {
     ui.filter.tagId = ui.filter.tagId === button.dataset.id ? '' : button.dataset.id
-    paint(); return
+    paint(); persist(); return
   }
-  if (actName === 'filter-reset') { ui.filter = { priority: '', tagId: '', done: '' }; paint(); return }
+  if (actName === 'filter-reset') { ui.filter = { priority: '', tagId: '', done: '' }; paint(); persist(); return }
+  if (actName === 'open-due') {
+    const card = state.snapshot.cards.find((item) => item.id === ui.openCardId)
+    ui.dueOpen = !ui.dueOpen
+    ui.dueDraft = dueParts(card?.dueAt)
+    paint()
+    return
+  }
+  if (actName === 'cancel-due') { ui.dueOpen = false; paint(); return }
+  if (actName === 'save-due') {
+    const date = document.querySelector('#due-date')?.value || ''
+    const time = document.querySelector('#due-time')?.value || '00:00'
+    const dueAt = date ? new Date(`${date}T${time}`).toISOString() : null
+    ui.dueOpen = false
+    act({ id: id(), type: 'card.patch', payload: { id: ui.openCardId, dueAt } })
+    return
+  }
   if (actName === 'set-sort') {
     ui.sort = { key: button.dataset.key, dir: button.dataset.dir || 'desc' }
     closeMenu()
@@ -825,10 +887,6 @@ app.addEventListener('change', (event) => {
   if (event.target.id === 'card-pri') {
     act({ id: id(), type: 'card.patch', payload: { id: ui.openCardId, priority: event.target.value } })
   }
-  if (event.target.id === 'card-due') {
-    const value = event.target.value ? new Date(event.target.value).toISOString() : null
-    act({ id: id(), type: 'card.patch', payload: { id: ui.openCardId, dueAt: value } })
-  }
   if (event.target.id === 'card-list') {
     act({ id: id(), type: 'card.move', payload: { id: ui.openCardId, listId: event.target.value, index: 0 } })
   }
@@ -959,6 +1017,13 @@ if (saved?.state?.snapshot && Array.isArray(saved.state.snapshot.projects)) {
 if (saved?.settings) settings = saved.settings
 if (typeof saved?.projectId === 'string') ui.projectId = saved.projectId
 if (saved?.sort?.key) ui.sort = { key: saved.sort.key, dir: saved.sort.dir || 'desc' }
+if (saved?.filter && typeof saved.filter === 'object') {
+  ui.filter = {
+    priority: saved.filter.priority || '',
+    tagId: saved.filter.tagId || '',
+    done: saved.filter.done || '',
+  }
+}
 if (!state.snapshot.projects.length) {
   const projectId = id()
   const listId = id()

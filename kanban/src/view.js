@@ -1,7 +1,7 @@
-import { duePresentation } from './due.js?v=26'
-import { matchCard, sortCards, subtaskPreview } from './select.js?v=26'
+import { duePresentation } from './due.js?v=29'
+import { matchCard, sortCards, subtaskPreview } from './select.js?v=29'
 
-const EDGES = { low: '#8a8a8a', normal: '', high: '#d46b08', urgent: '#cf1322' }
+const EDGES = { low: '#d0d3d8', normal: '', high: '#f0a020', urgent: '#e11d2e' }
 
 export function viewModel(state, ui) {
   const snap = state.snapshot
@@ -36,7 +36,7 @@ export function viewModel(state, ui) {
         done: card.done,
         priority: card.priority,
         position: card.position,
-        edgeColor: EDGES[card.priority] || '',
+        edgeColor: card.done ? '' : (EDGES[card.priority] || ''),
         due: duePresentation(card.dueAt, ui.now || new Date(), card.done),
         tags,
         subtaskLines: preview.lines,
