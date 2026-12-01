@@ -189,18 +189,29 @@ function header(title, options = {}) {
 
 function overviewSheet(store) {
   const stats = overviewStats(store.snapshot, store.ui)
+  const donePct = stats.totalCards ? Math.round((stats.doneCards / stats.totalCards) * 100) : 0
   const rows = stats.rows.map((row) => {
     const pct = row.total ? Math.round((row.done / row.total) * 100) : 0
     const on = row.id === store.ui.listId
-    return `<button class="ov-row${on ? ' on' : ''}" data-act="overview-pick" data-id="${escape(row.id)}">
+    // 主指标是「还剩多少没做」，比再重复一遍总数更有行动价值
+    const left = row.total ? (row.unfinished ? `未完成 ${row.unfinished}` : '全部完成') : '空列表'
+    const hot = row.hot ? `<span class="ov-hot"><i></i>紧急高优 ${row.hot}</span>` : ''
+    return `<button class="ov-row${on ? ' on' : ''}" data-act="overview-pick" data-id="${escape(row.id)}"
+      aria-label="${escape(row.name)}，未完成 ${row.unfinished} 张，紧急高优 ${row.hot} 张，完成 ${row.done}/${row.total}${on ? '，当前列' : ''}">
       <span class="ov-name">${escape(row.name)}${on ? '<i class="ov-now">当前</i>' : ''}</span>
-      <span class="ov-total">${row.total} 张</span>
-      <span class="ov-track"><i style="width:${pct}%"></i></span>
-      <span class="ov-ratio">${row.done}/${row.total}</span>
+      <span class="ov-left${row.unfinished ? '' : ' done'}">${left}</span>
+      <span class="ov-bar"><span class="ov-track"><i style="width:${pct}%"></i></span><span class="ov-ratio">完成 ${row.done}/${row.total}</span></span>
+      ${hot}
     </button>`
   }).join('')
-  return `${header('列表总览', { side: `${stats.rows.length} 列 · ${stats.totalCards} 张` })}
+  return `${header('列表总览', { side: `${stats.rows.length} 列` })}
     <div class="sheet-body">
+      <div class="ov-summary">
+        <div><b>${stats.totalCards}</b><span>总卡片</span></div>
+        <div><b>${stats.unfinishedCards}</b><span>未完成</span></div>
+        <div class="hot"><b>${stats.hotCards}</b><span>紧急高优</span></div>
+        <div><b>${donePct}%</b><span>完成率</span></div>
+      </div>
       <div class="ov-list">${rows || '<p class="hint">这个项目还没有列表</p>'}</div>
       <div class="actions" style="margin-top:14px"><button class="btn block" data-act="new-list">新建列表</button></div>
     </div>`

@@ -385,18 +385,28 @@ export function overviewStats(snapshot, ui) {
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
     .map((list) => {
       const cards = snapshot.cards.filter((card) => card.listId === list.id)
+      const total = cards.length
+      const done = cards.filter((card) => card.done).length
+      // 风险只算「还没做完」的高优/紧急；已经完成的紧急卡不构成待处理压力。
+      const hot = cards.filter((card) => !card.done && (PRIORITY_RANK[card.priority] ?? 1) >= PRIORITY_RANK.high).length
       return {
         id: list.id,
         name: list.name,
-        total: cards.length,
-        done: cards.filter((card) => card.done).length,
+        total,
+        done,
+        unfinished: total - done,
+        hot,
       }
     })
+  const totalCards = rows.reduce((sum, row) => sum + row.total, 0)
   return {
     projectId,
     rows,
     max: Math.max(1, ...rows.map((row) => row.total)),
-    totalCards: rows.reduce((sum, row) => sum + row.total, 0),
+    totalCards,
+    doneCards: rows.reduce((sum, row) => sum + row.done, 0),
+    unfinishedCards: rows.reduce((sum, row) => sum + row.unfinished, 0),
+    hotCards: rows.reduce((sum, row) => sum + row.hot, 0),
   }
 }
 
