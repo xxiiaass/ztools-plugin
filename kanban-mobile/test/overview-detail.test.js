@@ -46,6 +46,10 @@ function sheet(store = makeStore()) {
   return layerHtml(store, { stack: [{ kind: 'overview-sheet' }], sheetAnim: false })
 }
 
+function rowHtml(html) {
+  return [...html.matchAll(/<button class="ov-row[\s\S]*?<\/button>/g)].map((m) => m[0])
+}
+
 test('概览统计给出未完成数与「未完成的高优/紧急」数', () => {
   const stats = model.overviewStats(makeStore().snapshot, makeStore().ui)
   assert.deepEqual(
@@ -70,37 +74,54 @@ test('概览统计给出全局汇总，且不受筛选影响', () => {
   assert.equal(stats.hotCards, 2)
 })
 
-test('总览行不再重复显示卡片总数', () => {
+test('语义只在表头定义一次，并同时给出全局数字', () => {
   const html = sheet()
-  assert.doesNotMatch(html, /class="ov-total"/, '「N 张」与「完成 d/t」的分母重复，应移除')
-  assert.match(html, /完成 2\/5/, '完成比仍要保留，作为进度条的数字说明')
+  assert.match(html, /class="ov-head"/, '需要一次性表头定义各列语义')
+  const head = html.match(/<div class="ov-head">[\s\S]*?<\/div>/)?.[0] || ''
+  assert.match(head, /待办 <b>4<\/b>/, '表头给出全局未完成数')
+  assert.match(head, /完成 <b>50%<\/b>/, '表头给出全局完成率')
+  assert.match(head, /紧急 <b>2<\/b>/, '表头给出全局紧急高优数')
+  assert.equal((head.match(/待办|完成|紧急/g) || []).length, 3, '三个语义标签各只出现一次')
 })
 
-test('总览行把「未完成」作为主指标，并标出紧急高优', () => {
+test('行内去掉所有指标说明文字，只留固定位置的数字', () => {
   const html = sheet()
-  assert.match(html, /class="ov-left[^"]*">未完成 3/, '未完成数应是每行最醒目的行动指标')
-  assert.match(html, /class="ov-hot"[^>]*>[\s\S]{0,80}紧急高优 2/, '有风险的列要标出未完成的高优/紧急数')
-  assert.equal((html.match(/class="ov-hot"/g) || []).length, 1, '没有风险的列不显示空标记，避免噪音')
-  assert.match(html, /全部完成|未完成 1/, '第二列仍要给出未完成状态')
+  const rows = rowHtml(html)
+  assert.equal(rows.length, 2)
+  for (const row of rows) {
+    const visible = row.replace(/aria-label="[^"]*"/, '')
+    assert.doesNotMatch(visible, /未完成|紧急高优|完成 \d|\d+ 张/,
+      '每行重复「未完成/完成/紧急高优」等说明文字太啰嗦，应只留数字')
+  }
+  assert.doesNotMatch(html, /class="ov-total"/, '旧的总数列应移除')
+  assert.doesNotMatch(html, /class="ov-summary"/, '旧的 4 格汇总卡片应换成紧凑表头')
 })
 
-test('总览面板提供全局汇总条', () => {
-  const html = sheet()
-  assert.match(html, /class="ov-summary"/, '顶部应有整体情况的汇总')
-  assert.match(html, /未完成<\/span>/, '汇总需含未完成')
-  assert.match(html, /紧急高优<\/span>/, '汇总需含紧急高优')
-  assert.match(html, /完成率<\/span>/, '汇总需含完成率')
-  assert.match(html, />50%</, '4/8 完成的完成率应为 50%')
+test('三个数字槽按固定顺序承载未完成 / 完成比 / 紧急数', () => {
+  const rows = rowHtml(sheet())
+  assert.match(rows[0], /class="ov-n1">3</, '第 1 槽恒为未完成数')
+  assert.match(rows[0], /class="ov-n2">2\/5</, '第 2 槽恒为完成/总数')
+  assert.match(rows[0], /class="ov-n3 hot"><i><\/i>2</, '第 3 槽为紧急高优数，带危险色圆点')
+  assert.match(rows[1], /class="ov-n1">1</, '第二列同样按固定顺序')
+  assert.match(rows[1], /class="ov-n2">2\/3</)
+  assert.match(rows[1], /class="ov-n3">·</, '为 0 时用弱占位，不显示空标签')
 })
 
-test('总览行的无障碍标签包含未完成与风险信息', () => {
-  const html = sheet()
-  assert.match(html, /aria-label="[^"]*未完成 3[^"]*紧急高优 2[^"]*"/,
-    '信息拆成两行后，读屏需要一次读出完整状态')
+test('细进度条保留，作为完成比例的视觉编码', () => {
+  const rows = rowHtml(sheet())
+  assert.match(rows[0], /class="ov-track"><i style="width:40%">/, '5 张完成 2 张应为 40%')
+  assert.match(css, /\.ov-track\s*\{[^}]*height:\s*3px/, '进度条改成细线，不再占一行文字高度')
 })
 
-test('样式用两行网格承载新信息，风险用危险色', () => {
-  assert.match(css, /\.ov-row\s*\{[^}]*grid-template-areas/, '名称和主指标一行、进度与风险一行')
-  assert.match(css, /\.ov-hot\s*\{[^}]*var\(--danger\)/, '紧急高优要用危险色，不能只靠文字')
-  assert.match(css, /\.ov-summary\s*\{/, '汇总条需要有独立样式')
+test('无障碍标签仍完整，读屏不受紧凑布局影响', () => {
+  const html = sheet()
+  assert.match(html, /aria-label="[^"]*未完成 3[^"]*紧急高优 2[^"]*完成 2\/5[^"]*"/,
+    '视觉靠位置规律，读屏仍需一次读出完整状态')
+})
+
+test('表头与行共用同一套列宽，风险槽用危险色', () => {
+  assert.match(css, /\.ov-head, \.ov-row\s*\{[^}]*grid-template-columns/,
+    '表头与数据行必须严格对齐，规律才成立')
+  assert.match(css, /\.ov-n3\.hot\s*\{[^}]*var\(--danger\)/, '紧急数用危险色，不只靠位置')
+  assert.match(css, /\.ov-n1\s*\{[^}]*font-weight:\s*600/, '第 1 槽加重，作为主指标')
 })

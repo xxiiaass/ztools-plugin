@@ -136,45 +136,39 @@ p { margin: 0; }
   border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 13px;
 }
 
-.ov-summary {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px; margin: 2px 0 12px; padding: 10px 6px;
-  border-radius: 12px; background: var(--surface-2);
+.ov-head, .ov-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px 52px 34px;
+  column-gap: 8px;
 }
-.ov-summary > div { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
-.ov-summary b { font-size: 17px; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.ov-summary span { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
-.ov-summary .hot b { color: var(--danger); }
+.ov-head {
+  align-items: center; padding: 0 10px 6px;
+  font-size: 11px; color: var(--ink-3);
+}
+.ov-head span { text-align: right; white-space: nowrap; }
+.ov-head span:first-child { text-align: left; }
+.ov-head b { font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ov-head .k3 b { color: var(--danger); }
 
 .ov-list { display: flex; flex-direction: column; gap: 2px; }
 .ov-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "name left" "bar hot";
-  align-items: center; column-gap: 10px; row-gap: 6px;
-  width: 100%; min-height: 56px;
-  padding: 8px 10px; border: 0; border-radius: 8px;
+  grid-template-areas: "name n1 n2 n3" "track track track track";
+  align-items: center; row-gap: 5px;
+  width: 100%; min-height: 44px;
+  padding: 7px 10px; border: 0; border-radius: 8px;
   background: transparent; color: var(--ink); text-align: left;
 }
 .ov-row.on { background: var(--accent-soft); }
 .ov-name { grid-area: name; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-row.on .ov-name { font-weight: 600; }
 .ov-now { font-style: normal; font-size: 11px; margin-left: 6px; color: var(--accent); }
-.ov-left {
-  grid-area: left; justify-self: end; white-space: nowrap;
-  font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums;
-}
-.ov-left.done { color: var(--ok); font-size: 12.5px; font-weight: 500; }
-.ov-bar { grid-area: bar; display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ov-track { flex: 1 1 auto; min-width: 36px; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.ov-n1 { grid-area: n1; text-align: right; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ov-n2 { grid-area: n2; text-align: right; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ov-n3 { grid-area: n3; text-align: right; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ov-n3.hot { color: var(--danger); }
+.ov-n3 i { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--danger); margin-right: 3px; vertical-align: middle; }
+.ov-track { grid-area: track; height: 3px; border-radius: 999px; background: var(--line); overflow: hidden; }
 .ov-track i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
-.ov-ratio { flex: 0 0 auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.ov-hot {
-  grid-area: hot; justify-self: end; display: inline-flex; align-items: center; gap: 5px;
-  font-size: 12px; font-weight: 600; color: var(--danger); white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.ov-hot i { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
 
 .pager { flex: 1; min-height: 0; overflow: hidden; touch-action: pan-y; }
 .track { display: flex; height: 100%; will-change: transform; }
