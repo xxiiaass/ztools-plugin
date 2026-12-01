@@ -1,4 +1,4 @@
-const CACHE = 'kanban-shell-v5'
+const CACHE = 'kanban-shell-v6'
 const ASSETS = [
   './',
   './index.html',

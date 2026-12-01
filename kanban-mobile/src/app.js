@@ -72,6 +72,41 @@ function restoreFocus(saved) {
   } catch {}
 }
 
+// 弹层自己靠 .sheets 的 bottom: var(--kb) 抬到键盘上方，不需要浏览器帮忙滚动。
+// focus 默认的「自动滚动到可见」会改变 visualViewport.offsetTop，反过来污染键盘高度，
+// 并形成「滚动 → --kb 变化 → 布局变化 → 再滚动」的抖动环。
+function focusQuiet(el) {
+  if (!el) return
+  el.focus({ preventScroll: true })
+}
+
+// 等弹层滑入动画播完再聚焦，让「弹层滑入」与「键盘弹起」串行而不是叠加打架。
+// 以前在打开后 60ms 就抢着聚焦，此时 sheet-in 才播了约 1/5，键盘弹出会立刻
+// 二次调整弹层位置，画面就会一直闪动。
+function focusSettled(sel) {
+  const el = document.querySelector(sel)
+  if (!el) return
+  const sheet = el.closest('.sheet')
+  let done = false
+  const focus = () => {
+    if (done) return
+    done = true
+    if (document.contains(el) && document.activeElement !== el) focusQuiet(el)
+  }
+  if (!sheet || !sheet.classList.contains('anim') || prefersReduced()) {
+    focus()
+    return
+  }
+  const onEnd = (event) => {
+    if (event.target !== sheet) return
+    sheet.removeEventListener('animationend', onEnd)
+    focus()
+  }
+  sheet.addEventListener('animationend', onEnd)
+  // 动画被系统跳过或事件缺失时兜底，保证输入框最终一定聚焦
+  setTimeout(focus, 340)
+}
+
 function paint() {
   paintBoard()
   paintLayer()
@@ -96,9 +131,9 @@ function paintLayer() {
   ui.sheetAnim = false
   if (focus) restoreFocus(focus)
   if (ui.focusSel) {
-    const target = document.querySelector(ui.focusSel)
+    const sel = ui.focusSel
     ui.focusSel = ''
-    if (target) setTimeout(() => target.focus({ preventScroll: false }), 60)
+    focusSettled(sel)
   }
   autoGrowTitles()
   // 无论从哪条路径关掉弹层（点关闭、清空栈、返回键），都要同步 history
@@ -621,10 +656,10 @@ document.addEventListener('click', (event) => {
     case 'create-card': {
       const input = document.querySelector('#composer-input')
       const text = (input?.value || '').trim()
-      if (!text) { input?.focus(); return }
+      if (!text) { focusQuiet(input); return }
       const top = sheetTop()
       const cardId = createCard(text, top?.listId || store.ui.listId)
-      if (input) { input.value = ''; input.focus() }
+      if (input) { input.value = ''; focusQuiet(input) }
       ui.composerText = ''
       if (cardId) toast('已添加')
       return
@@ -708,7 +743,7 @@ document.addEventListener('click', (event) => {
     case 'create-tag': {
       const input = document.querySelector('#tag-name')
       const name = (input?.value || '').trim()
-      if (!name) { input?.focus(); return }
+      if (!name) { focusQuiet(input); return }
       const draft = store.ui.tagDraft || { style: 'blue', font: 'sans' }
       const tagId = uid()
       act({ id: uid(), type: 'tag.create', payload: { id: tagId, name, style: draft.style || 'blue', font: draft.font || 'sans' } })
@@ -749,11 +784,11 @@ document.addEventListener('click', (event) => {
     case 'add-sub': {
       const input = document.querySelector('#sub-input')
       const text = (input?.value || '').trim()
-      if (!text) { input?.focus(); return }
+      if (!text) { focusQuiet(input); return }
       const cardId = node.dataset.id
       act({ id: uid(), type: 'subtask.create', payload: { id: uid(), cardId, title: text } })
       paint()
-      document.querySelector('#sub-input')?.focus()
+      focusQuiet(document.querySelector('#sub-input'))
       return
     }
     case 'toggle-sub': {
@@ -851,7 +886,7 @@ document.addEventListener('click', (event) => {
       const entry = sheetTop()
       const input = document.querySelector('#prompt-input')
       const name = (input?.value || '').trim()
-      if (!name) { input?.focus(); return }
+      if (!name) { focusQuiet(input); return }
       ui.prompt = null
       if (ui.stack[ui.stack.length - 1] === entry) ui.stack.pop()
       if (prompt?.onOk) prompt.onOk(name)
@@ -1175,16 +1210,30 @@ document.addEventListener('keydown', (event) => {
   }
 })
 
+let kbRaf = 0
+let lastKb = -1
 function syncKeyboard() {
   const vv = window.visualViewport
   if (!vv) return
-  const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
-  document.documentElement.style.setProperty('--kb', `${Math.round(kb)}px`)
+  // 键盘动画期间 resize 会逐帧触发：合并到下一帧，且值没变就不写 CSS 变量，
+  // 避免弹层高度和位置被反复重算成闪动。
+  if (kbRaf) return
+  kbRaf = requestAnimationFrame(() => {
+    kbRaf = 0
+    // 只取高度差：弹层打开时 body.locked 不可滚动，且聚焦已禁止自动滚动，
+    // vv.offsetTop 若变化只可能来自浏览器 UI（地址栏等），不该被当成「键盘变矮」。
+    const kb = Math.max(0, Math.round(window.innerHeight - vv.height))
+    if (kb === lastKb) return
+    lastKb = kb
+    document.documentElement.style.setProperty('--kb', `${kb}px`)
+  })
 }
 
 if (window.visualViewport) {
+  // 只响应尺寸变化。visualViewport.scroll 会在页面滚动时触发，把滚动偏移
+  // 当成键盘高度会形成「滚动 → --kb 变化 → 布局变化 → 再滚动」的抖动环。
   window.visualViewport.addEventListener('resize', syncKeyboard)
-  window.visualViewport.addEventListener('scroll', syncKeyboard)
+  syncKeyboard()
 }
 
 start()
@@ -1198,6 +1247,7 @@ window.addEventListener('resize', () => {
     track.style.transform = `translateX(${-index * 100}%)`
   }
   syncOverview()
+  syncKeyboard()
 })
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
