@@ -375,6 +375,31 @@ export function buildBoard(snapshot, ui, now = new Date()) {
   return { projects, projectId, columns, hidden, activeIndex }
 }
 
+// 概览统计直接读快照，不套用筛选/排序：概览要反映真实的整体分布，
+// 而不是当前筛选下的局部结果。
+export function overviewStats(snapshot, ui) {
+  const projects = snapshot.projects.slice().sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
+  const projectId = projects.some((item) => item.id === ui.projectId) ? ui.projectId : (projects[0]?.id || '')
+  const rows = snapshot.lists
+    .filter((list) => list.projectId === projectId && !list.hidden)
+    .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
+    .map((list) => {
+      const cards = snapshot.cards.filter((card) => card.listId === list.id)
+      return {
+        id: list.id,
+        name: list.name,
+        total: cards.length,
+        done: cards.filter((card) => card.done).length,
+      }
+    })
+  return {
+    projectId,
+    rows,
+    max: Math.max(1, ...rows.map((row) => row.total)),
+    totalCards: rows.reduce((sum, row) => sum + row.total, 0),
+  }
+}
+
 export function demoSnapshot() {
   const project = 'p-work'
   const life = 'p-life'

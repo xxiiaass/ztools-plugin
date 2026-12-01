@@ -42,8 +42,8 @@ function isTyping() {
 function captureScrolls() {
   const panes = {}
   document.querySelectorAll('.pane').forEach((pane) => { panes[pane.dataset.list] = pane.scrollTop })
-  const chips = document.querySelector('#chips')
-  return { panes, chips: chips ? chips.scrollLeft : 0 }
+  const overview = document.querySelector('#overview')
+  return { panes, overview: overview ? overview.scrollLeft : 0 }
 }
 
 function restoreScrolls(saved) {
@@ -51,17 +51,8 @@ function restoreScrolls(saved) {
     const top = saved.panes[pane.dataset.list]
     if (typeof top === 'number') pane.scrollTop = top
   })
-  const chips = document.querySelector('#chips')
-  if (chips) {
-    chips.scrollLeft = saved.chips
-    const active = chips.querySelector('.chip.on')
-    if (active) {
-      const left = active.offsetLeft - 16
-      if (left < chips.scrollLeft || left + active.offsetWidth > chips.scrollLeft + chips.clientWidth) {
-        chips.scrollLeft = Math.max(0, left)
-      }
-    }
-  }
+  const overview = document.querySelector('#overview')
+  if (overview) overview.scrollLeft = saved.overview || 0
 }
 
 function captureFocus() {
@@ -90,6 +81,7 @@ function paintBoard() {
   const scrolls = captureScrolls()
   boardEl.innerHTML = boardHtml(store, ui)
   restoreScrolls(scrolls)
+  syncOverview()
 }
 
 function paintLayer() {
@@ -106,6 +98,8 @@ function paintLayer() {
     if (target) setTimeout(() => target.focus({ preventScroll: false }), 60)
   }
   autoGrowTitles()
+  // 无论从哪条路径关掉弹层（点关闭、清空栈、返回键），都要同步 history
+  syncHistory()
 }
 
 function repaintIfIdle() {
@@ -134,8 +128,142 @@ function toast(text) {
   }, 1900)
 }
 
+const SWIPE_MS = 240
+const SWIPE_EASE = 'cubic-bezier(.32,.72,0,1)'
+let sheetDepth = 0
+let expectedPop = 0
+let overviewRaf = 0
+
+function prefersReduced() {
+  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+}
+
+// 与 CSS 的 cubic-bezier(.32,.72,0,1) 是同一条曲线，
+// 这样 JS 插值的概览条滚动和 track 的 CSS 过渡不会各走各的。
+function cubicBezier(p1x, p1y, p2x, p2y) {
+  const cx = 3 * p1x, bx = 3 * (p2x - p1x) - cx, ax = 1 - cx - bx
+  const cy = 3 * p1y, by = 3 * (p2y - p1y) - cy, ay = 1 - cy - by
+  const sampleX = (t) => ((ax * t + bx) * t + cx) * t
+  const sampleY = (t) => ((ay * t + by) * t + cy) * t
+  const slopeX = (t) => (3 * ax * t + 2 * bx) * t + cx
+  return (x) => {
+    let t = x
+    for (let i = 0; i < 6; i += 1) {
+      const slope = slopeX(t)
+      if (Math.abs(slope) < 1e-6) break
+      t -= (sampleX(t) - x) / slope
+    }
+    return sampleY(Math.max(0, Math.min(1, t)))
+  }
+}
+const SWIPE_EASE_FN = cubicBezier(.32,.72,0,1)
+
+// standalone PWA 没有可回退的历史，安卓返回键会直接退出应用。
+// 每打开一层弹层压入一条哨兵；返回键只把弹层栈裁掉一层，主页面保持不动。
+function syncHistory() {
+  if (sheetDepth > ui.stack.length) {
+    const delta = ui.stack.length - sheetDepth
+    sheetDepth = ui.stack.length
+    expectedPop += 1
+    try { history.go(delta) } catch { expectedPop -= 1 }
+  }
+}
+
+window.addEventListener('popstate', (event) => {
+  if (expectedPop > 0) { expectedPop -= 1; return }
+  const target = Math.max(0, Number(event.state?.kanbanSheet) || 0)
+  sheetDepth = Math.min(target, sheetDepth)
+  if (ui.stack.length > sheetDepth) {
+    ui.stack.length = sheetDepth
+    paintLayer()
+  }
+})
+
+function overviewGeometry() {
+  const segs = document.querySelector('.overview-segs')
+  if (!segs) return null
+  const first = segs.querySelector('.seg')
+  if (!first) return null
+  const gap = Number.parseFloat(getComputedStyle(segs).gap) || 3
+  const width = first.getBoundingClientRect().width
+  return { step: width + gap, width, segs, scroller: segs.closest('.overview') }
+}
+
+function setIndicator(index, animate) {
+  const g = overviewGeometry()
+  const indicator = document.querySelector('.overview-indicator')
+  if (!g || !indicator) return
+  indicator.style.width = `${g.width}px`
+  indicator.style.transition = animate && !prefersReduced() ? `transform ${SWIPE_MS}ms ${SWIPE_EASE}` : 'none'
+  indicator.style.transform = `translateX(${index * g.step}px)`
+}
+
+function overviewTargetScroll(index) {
+  const g = overviewGeometry()
+  if (!g || !g.scroller) return 0
+  const seg = g.segs.querySelector(`.seg[data-index="${index}"]`)
+  if (!seg) return 0
+  const raw = seg.offsetLeft - (g.scroller.clientWidth - seg.offsetWidth) / 2
+  return Math.max(0, Math.min(raw, g.scroller.scrollWidth - g.scroller.clientWidth))
+}
+
+function scrollOverviewTo(index, animate) {
+  const g = overviewGeometry()
+  if (!g || !g.scroller) return
+  const target = overviewTargetScroll(index)
+  cancelAnimationFrame(overviewRaf)
+  if (!animate || prefersReduced() || Math.abs(g.scroller.scrollLeft - target) < 1) {
+    g.scroller.scrollLeft = target
+    return
+  }
+  const from = g.scroller.scrollLeft
+  const started = performance.now()
+  const tick = (now) => {
+    const t = Math.min(1, (now - started) / SWIPE_MS)
+    g.scroller.scrollLeft = from + (target - from) * SWIPE_EASE_FN(t)
+    if (t < 1) overviewRaf = requestAnimationFrame(tick)
+  }
+  overviewRaf = requestAnimationFrame(tick)
+}
+
+function syncOverview() {
+  const index = Math.max(0, columnIds().indexOf(store.ui.listId))
+  setIndicator(index, false)
+  scrollOverviewTo(index, false)
+}
+
+// 点击段、手势切列、总览跳转统一走这里：track 与共享指示器同时设置同一条
+// 240ms 曲线，且绝不 paint() 全量重绘，否则刚设置的过渡会被新 track 吞掉。
+function animateToList(next) {
+  const ids = columnIds()
+  const targetId = ids[next]
+  const track = document.querySelector('#track')
+  const ms = prefersReduced() ? 0 : SWIPE_MS
+  if (track) {
+    track.style.transition = ms ? `transform ${ms}ms ${SWIPE_EASE}` : 'none'
+    track.style.transform = `translateX(${-next * 100}%)`
+  }
+  setIndicator(next, ms > 0)
+  scrollOverviewTo(next, ms > 0)
+  if (targetId) selectList(targetId)
+  document.querySelectorAll('.seg[data-act="pick-list"]').forEach((seg, index) => {
+    const on = index === next
+    seg.classList.toggle('on', on)
+    seg.setAttribute('aria-current', on ? 'true' : 'false')
+  })
+  const active = document.querySelector(`.seg[data-index="${next}"]`)
+  if (active) {
+    const name = document.querySelector('#overview-name')
+    const count = document.querySelector('#overview-count')
+    if (name) name.textContent = active.dataset.name || ''
+    if (count) count.textContent = `${active.dataset.total || 0} 张`
+  }
+}
+
 function openSheet(entry, focusSel) {
   ui.stack.push(entry)
+  sheetDepth = ui.stack.length
+  try { history.pushState({ kanbanSheet: sheetDepth }, '') } catch { /* 非浏览器环境忽略 */ }
   ui.sheetAnim = true
   ui.openedAt = Date.now()
   ui.focusSel = focusSel || ''
@@ -235,8 +363,17 @@ document.addEventListener('click', (event) => {
       closeSheet()
       return
     case 'pick-list': {
-      setUi({ listId: id })
-      paint()
+      const next = columnIds().indexOf(id)
+      if (next >= 0) animateToList(next)
+      return
+    }
+    case 'overview-sheet':
+      openSheet({ kind: 'overview-sheet' })
+      return
+    case 'overview-pick': {
+      const next = columnIds().indexOf(id)
+      closeSheet()
+      if (next >= 0) animateToList(next)
       return
     }
     case 'project':
@@ -850,6 +987,13 @@ document.addEventListener('touchmove', (event) => {
     if ((swipe.index === 0 && dx > 0) || (swipe.index === ids - 1 && dx < 0)) shift = dx * 0.3
     swipe.dx = shift
     swipe.track.style.transform = `translateX(calc(${-swipe.index * 100}% + ${shift}px))`
+    // 跟手阶段也让选中指示器按位移比例预流动，松手时才不会突然跳一下
+    const g = overviewGeometry()
+    const indicator = document.querySelector('.overview-indicator')
+    if (g && indicator) {
+      indicator.style.transition = 'none'
+      indicator.style.transform = `translateX(${((swipe.index - shift / swipe.width) * g.step).toFixed(2)}px)`
+    }
     return
   }
 
@@ -902,7 +1046,7 @@ document.addEventListener('touchend', () => {
   }
 
   if (!swipe) return
-  const { dx, width, index, track } = swipe
+  const { dx, width, index } = swipe
   const swiped = swipe.axis === 'x'
   const ids = columnIds()
   const threshold = Math.min(72, width * 0.2)
@@ -910,29 +1054,11 @@ document.addEventListener('touchend', () => {
   if (dx < -threshold) next = index + 1
   else if (dx > threshold) next = index - 1
   next = Math.max(0, Math.min(ids.length - 1, next))
-  track.style.transition = 'transform 240ms cubic-bezier(.32,.72,0,1)'
-  track.style.transform = `translateX(${-next * 100}%)`
-  const targetId = ids[next]
   swipe = null
   if (swiped) suppressNextClick(240)
-  if (targetId && targetId !== store.ui.listId) {
-    // 不重绘整个看板：否则刚设置的 transform 过渡会被新 track 吞掉，
-    // 变成生硬跳变。只更新状态、chips 高亮和滚动位置。
-    selectList(targetId)
-    const chips = document.querySelector('#chips')
-    chips?.querySelectorAll('.chip[data-act="pick-list"]').forEach((chip) => {
-      chip.classList.toggle('on', chip.dataset.id === targetId)
-    })
-    if (chips) {
-      const active = chips.querySelector('.chip.on')
-      if (active) {
-        const left = active.offsetLeft - 16
-        if (left < chips.scrollLeft || left + active.offsetWidth > chips.scrollLeft + chips.clientWidth) {
-          chips.scrollLeft = Math.max(0, left)
-        }
-      }
-    }
-  }
+  // track、共享指示器、状态、高亮、当前标题一律交给同一个动画函数，
+  // 保证用同一条曲线同时收敛，且始终不重建 track。
+  animateToList(next)
 }, { passive: true })
 
 document.addEventListener('touchcancel', () => {
@@ -991,9 +1117,11 @@ paint()
 
 window.addEventListener('resize', () => {
   const track = document.querySelector('#track')
-  if (!track) return
-  const index = Math.max(0, columnIds().indexOf(store.ui.listId))
-  track.style.transform = `translateX(${-index * 100}%)`
+  if (track) {
+    const index = Math.max(0, columnIds().indexOf(store.ui.listId))
+    track.style.transform = `translateX(${-index * 100}%)`
+  }
+  syncOverview()
 })
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {

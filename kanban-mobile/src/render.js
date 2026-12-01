@@ -1,5 +1,5 @@
 import {
-  buildBoard, tagClass, PRIORITY_LABEL, TAG_STYLES,
+  buildBoard, overviewStats, tagClass, PRIORITY_LABEL, TAG_STYLES,
   commentTime, timeValue, duePresentation,
 } from './model.js'
 
@@ -84,10 +84,17 @@ export function boardHtml(store, view) {
     </div>`
   }
 
-  const chips = board.columns.map((list) => `
-    <button class="chip${list.id === store.ui.listId ? ' on' : ''}" data-act="pick-list" data-id="${list.id}">
-      ${escape(list.name)}<span class="chip-count">${list.total}</span>
-    </button>`).join('')
+  const stats = overviewStats(store.snapshot, store.ui)
+  const activeRow = stats.rows[board.activeIndex] || stats.rows[0] || { name: '', total: 0 }
+  const segments = stats.rows.map((row, index) => {
+    const height = Math.max(4, Math.round((row.total / stats.max) * 24))
+    const on = index === board.activeIndex
+    return `<button class="seg${on ? ' on' : ''}" data-act="pick-list" data-id="${escape(row.id)}"
+      data-index="${index}" data-name="${escape(row.name)}" data-total="${row.total}"
+      aria-label="${escape(row.name)}，${row.total} 张，完成 ${row.done} 张" aria-current="${on ? 'true' : 'false'}">
+      <span class="seg-bar" style="height:${height}px"></span>
+    </button>`
+  }).join('')
 
   const panes = board.columns.map((list) => `
     <section class="pane" data-list="${list.id}">
@@ -108,9 +115,15 @@ export function boardHtml(store, view) {
       <button class="icon-btn${filterOn ? ' badged' : ''}" data-act="more" aria-label="更多">${ICON.dots}${filterOn ? '<i class="badge"></i>' : ''}</button>
     </header>
     ${banner}
-    <nav class="chips" id="chips">
-      ${chips}
-      <button class="chip ghost" data-act="new-list">${ICON.plus}列表</button>
+    <nav class="overview" id="overview" aria-label="列表概览">
+      <div class="overview-segs">${segments}<div class="overview-indicator" aria-hidden="true"></div></div>
+      <div class="overview-head">
+        <div class="overview-title">
+          <span id="overview-name">${escape(activeRow.name)}</span>
+          <span class="overview-count" id="overview-count">${activeRow.total} 张</span>
+        </div>
+        <button class="overview-all" data-act="overview-sheet">总览</button>
+      </div>
     </nav>
     ${board.columns.length
       ? `<div class="pager" id="pager">
@@ -174,8 +187,28 @@ function header(title, options = {}) {
   </header>`
 }
 
+function overviewSheet(store) {
+  const stats = overviewStats(store.snapshot, store.ui)
+  const rows = stats.rows.map((row) => {
+    const pct = row.total ? Math.round((row.done / row.total) * 100) : 0
+    const on = row.id === store.ui.listId
+    return `<button class="ov-row${on ? ' on' : ''}" data-act="overview-pick" data-id="${escape(row.id)}">
+      <span class="ov-name">${escape(row.name)}${on ? '<i class="ov-now">当前</i>' : ''}</span>
+      <span class="ov-total">${row.total} 张</span>
+      <span class="ov-track"><i style="width:${pct}%"></i></span>
+      <span class="ov-ratio">${row.done}/${row.total}</span>
+    </button>`
+  }).join('')
+  return `${header('列表总览', { side: `${stats.rows.length} 列 · ${stats.totalCards} 张` })}
+    <div class="sheet-body">
+      <div class="ov-list">${rows || '<p class="hint">这个项目还没有列表</p>'}</div>
+      <div class="actions" style="margin-top:14px"><button class="btn block" data-act="new-list">新建列表</button></div>
+    </div>`
+}
+
 function sheetHtml(top, store, ui) {
   switch (top.kind) {
+    case 'overview-sheet': return overviewSheet(store)
     case 'project': return projectSheet(store)
     case 'more': return moreSheet(store)
     case 'filter': return filterSheet(store)
