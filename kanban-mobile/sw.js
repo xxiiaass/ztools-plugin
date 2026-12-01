@@ -1,4 +1,4 @@
-const CACHE = 'kanban-shell-v1'
+const CACHE = 'kanban-shell-v2'
 const ASSETS = [
   './',
   './index.html',
@@ -22,8 +22,12 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
-      .then(() => self.clients.claim()),
+      // 只清理本应用自己的缓存，避免误删同源下其他应用的 Cache Storage
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith('kanban-shell-') && key !== CACHE).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim())
+      // 新版本接管后重载已打开的页面，让修复立即生效（新 SW 只会 activate 一次，不会循环）
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then((clients) => clients.forEach((client) => client.navigate(client.url))),
   )
 })
 

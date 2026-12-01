@@ -404,7 +404,7 @@ function detailSheet(top, store, ui) {
 
   const pri = PRIORITIES.map((value) => {
     const on = (card.priority || 'normal') === value
-    return `<button class="pri-opt${on ? ' on' : ''}" data-act="set-priority" data-value="${value}">
+    return `<button class="pri-opt${on ? ' on' : ''}" data-act="set-priority" data-id="${card.id}" data-value="${value}">
       <i class="dot" data-pri="${value}"></i>${PRIORITY_LABEL[value]}
     </button>`
   }).join('')
@@ -580,7 +580,7 @@ function actionsSheet(top, store) {
   if (!card) return header('操作')
   const pri = PRIORITIES.map((value) => {
     const on = (card.priority || 'normal') === value
-    return `<button class="pri-opt${on ? ' on' : ''}" data-act="set-priority" data-value="${value}">
+    return `<button class="pri-opt${on ? ' on' : ''}" data-act="set-priority" data-id="${card.id}" data-value="${value}">
       <i class="dot" data-pri="${value}"></i>${PRIORITY_LABEL[value]}
     </button>`
   }).join('')

@@ -153,10 +153,32 @@ export async function sync() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ops: batch }),
       })
-      if (!res.ok) throw new Error(res.status === 401 ? 'auth' : 'ops')
-      const sent = new Set(batch.map((op) => op.id))
-      store.queue = store.queue.filter((op) => !sent.has(op.id))
-      persist()
+      if (res.status === 401) throw new Error('auth')
+      if (!res.ok) {
+        // 服务端明确判定操作非法（bad_op），重试永远不会成功。
+        // 逐个重放把坏 op 隔离出来丢掉，其余照常保留，避免坏 op 卡住整条队列。
+        if (res.status === 400) {
+          // 批量接口是事务：整批没写入。逐个重放，好的应用、坏的丢弃，
+          // 最后整批出队，避免坏 op 卡住队列，也避免好 op 被重复提交。
+          for (const op of batch) {
+            const one = await request('/api/ops', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ ops: [op] }),
+            })
+            if (one.status === 401) throw new Error('auth')
+          }
+          const sent = new Set(batch.map((op) => op.id))
+          store.queue = store.queue.filter((op) => !sent.has(op.id))
+          persist()
+        } else {
+          throw new Error('ops')
+        }
+      } else {
+        const sent = new Set(batch.map((op) => op.id))
+        store.queue = store.queue.filter((op) => !sent.has(op.id))
+        persist()
+      }
     }
     if (store.queue.length === 0) {
       const res = await request('/api/snapshot')
