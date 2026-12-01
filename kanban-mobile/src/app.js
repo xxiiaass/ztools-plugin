@@ -85,6 +85,9 @@ function paintBoard() {
 }
 
 function paintLayer() {
+  // 退出动画播放期间重建 layer 会把滑出动画打断成瞬间消失；
+  // 动画结束后 onDone 会完整重绘一次。
+  if (sheetExiting) return
   const focus = captureFocus()
   // 弹层已经打开时重绘，不要重播遮罩淡入动画，否则背景会一闪一闪
   ui.backdropFresh = !layerEl.querySelector('.backdrop')
@@ -138,6 +141,63 @@ function prefersReduced() {
   return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 }
 
+let sheetExiting = false
+let sheetExitTimer = 0
+
+function sheetParts() {
+  return {
+    sheet: document.querySelector('.sheet'),
+    backdrop: document.querySelector('.backdrop'),
+  }
+}
+
+// 打开用的是 CSS animation（sheet-in / fade），拖拽和退出改走 transform/opacity
+// 过渡，所以先关掉 animation，否则两套动画会打架。
+function sheetMotion(on) {
+  const { sheet, backdrop } = sheetParts()
+  if (sheet) {
+    sheet.style.animation = 'none'
+    if (on) sheet.style.transition = `transform ${SWIPE_MS}ms ${SWIPE_EASE}`
+    else sheet.style.transition = 'none'
+  }
+  if (backdrop) {
+    backdrop.style.animation = 'none'
+    if (on) backdrop.style.transition = `opacity ${SWIPE_MS}ms ${SWIPE_EASE}`
+    else backdrop.style.transition = 'none'
+  }
+}
+
+function snapSheetBack() {
+  const { sheet, backdrop } = sheetParts()
+  if (!sheet) return
+  const duration = prefersReduced() ? 0 : SWIPE_MS
+  sheetMotion(duration > 0)
+  sheet.style.transform = 'translateY(0)'
+  if (backdrop) backdrop.style.opacity = '1'
+}
+
+// 所有「退出」路径共用：从当前拖拽位置平滑滑出屏幕，backdrop 同步渐隐，
+// 动画播完才真正移除/重绘 DOM。打开与退出因此是对称的，不会瞬间闪掉。
+function dismissSheet(onDone) {
+  const { sheet, backdrop } = sheetParts()
+  if (!sheet || prefersReduced()) {
+    onDone()
+    return
+  }
+  sheetExiting = true
+  sheetMotion(true)
+  const height = sheet.getBoundingClientRect().height
+  void sheet.offsetHeight
+  sheet.style.transform = `translateY(${height}px)`
+  if (backdrop) backdrop.style.opacity = '0'
+  clearTimeout(sheetExitTimer)
+  sheetExitTimer = setTimeout(() => {
+    sheetExitTimer = 0
+    sheetExiting = false
+    onDone()
+  }, SWIPE_MS + 30)
+}
+
 // 与 CSS 的 cubic-bezier(.32,.72,0,1) 是同一条曲线，
 // 这样 JS 插值的概览条滚动和 track 的 CSS 过渡不会各走各的。
 function cubicBezier(p1x, p1y, p2x, p2y) {
@@ -175,7 +235,10 @@ window.addEventListener('popstate', (event) => {
   sheetDepth = Math.min(target, sheetDepth)
   if (ui.stack.length > sheetDepth) {
     ui.stack.length = sheetDepth
-    paintLayer()
+    // 逻辑栈立即对齐；视觉上先播滑出动画，动画结束再重绘。
+    // 连续返回时只更新栈，等当前动画结束一次重绘到最新状态。
+    if (sheetExiting) return
+    dismissSheet(() => paintLayer())
   }
 })
 
@@ -340,10 +403,12 @@ document.addEventListener('click', (event) => {
     event.preventDefault()
     return
   }
+  // 退出动画播放期间忽略点击，避免动画未结束就改变弹层栈
+  if (sheetExiting) return
   const node = event.target.closest('[data-act]')
   if (!node) {
     if (ui.stack.length && !event.target.closest('.sheet')) {
-      closeSheet()
+      dismissSheet(closeSheet)
     }
     return
   }
@@ -354,13 +419,13 @@ document.addEventListener('click', (event) => {
   switch (actName) {
     case 'backdrop':
       if (Date.now() - (ui.openedAt || 0) < 300) return
-      closeSheet()
+      dismissSheet(closeSheet)
       return
     case 'close-sheet':
-      closeSheet()
+      dismissSheet(closeSheet)
       return
     case 'sheet-back':
-      closeSheet()
+      dismissSheet(closeSheet)
       return
     case 'pick-list': {
       const next = columnIds().indexOf(id)
@@ -902,6 +967,7 @@ function columnIds() {
 
 document.addEventListener('touchstart', (event) => {
   if (event.touches.length !== 1) return
+  if (sheetExiting) return
   const touch = event.touches[0]
 
   const sheet = event.target.closest('.sheet')
@@ -960,10 +1026,17 @@ document.addEventListener('touchmove', (event) => {
     const dy = touch.clientY - sheetDrag.startY
     if (dy > 0) {
       sheetDrag.dy = dy
-      sheetDrag.el.style.transition = 'none'
-      sheetDrag.el.style.transform = `translateY(${dy}px)`
-      const backdrop = document.querySelector('.backdrop')
-      if (backdrop) backdrop.style.opacity = String(Math.max(0, 1 - dy / 420))
+      const { sheet, backdrop } = sheetParts()
+      if (sheet) {
+        sheet.style.animation = 'none'
+        sheet.style.transition = 'none'
+        sheet.style.transform = `translateY(${dy}px)`
+      }
+      if (backdrop) {
+        backdrop.style.animation = 'none'
+        backdrop.style.transition = 'none'
+        backdrop.style.opacity = String(Math.max(0, 1 - dy / 420))
+      }
     }
     return
   }
@@ -1016,14 +1089,14 @@ document.addEventListener('touchend', () => {
   }
 
   if (sheetDrag) {
-    const { dy, el, time } = sheetDrag
-    const fast = dy > 40 && (Date.now() - time) < 260
-    el.style.transition = ''
-    el.style.transform = ''
-    const backdrop = document.querySelector('.backdrop')
-    if (backdrop) backdrop.style.opacity = ''
+    const { dy, time } = sheetDrag
+    const dt = Math.max(1, Date.now() - time)
+    const velocity = dy / dt
+    // 距离够远，或短距离快速甩动，才判定关闭；其余情况平滑回弹
+    const shouldClose = dy > 110 || (dy > 24 && velocity > 0.45)
     sheetDrag = null
-    if (dy > 110 || fast) closeSheet()
+    if (shouldClose) dismissSheet(closeSheet)
+    else snapSheetBack()
     return
   }
 
@@ -1063,10 +1136,13 @@ document.addEventListener('touchend', () => {
 
 document.addEventListener('touchcancel', () => {
   if (press) { clearTimeout(press.timer); press = null }
-  sheetDrag = null
+  if (sheetDrag) {
+    sheetDrag = null
+    snapSheetBack()
+  }
   pull = null
   if (swipe) {
-    swipe.track.style.transition = 'transform 240ms cubic-bezier(.32,.72,0,1)'
+    swipe.track.style.transition = `transform ${SWIPE_MS}ms ${SWIPE_EASE}`
     swipe.track.style.transform = `translateX(${-swipe.index * 100}%)`
     swipe = null
   }
@@ -1074,7 +1150,7 @@ document.addEventListener('touchcancel', () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && ui.stack.length) {
-    closeSheet()
+    dismissSheet(closeSheet)
     return
   }
   if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
