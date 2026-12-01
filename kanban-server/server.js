@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import https from 'node:https'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import nodemailer from 'nodemailer'
@@ -17,8 +18,21 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const box = { db: openDb(dbPath) }
   if (weeklyMail) copySmtpFrom(box.db, process.env.BOOKKEEPING_DB || '/root/projects/bookkeeping/data/zhangben.db')
   const app = createApp(box.db, { token, dbPath, box })
-  app.listen(port, () => {
-    console.log(`看板服务已启动：http://127.0.0.1:${port}`)
+  const tlsKeyFile = process.env.TLS_KEY_FILE || ''
+  const tlsCertFile = process.env.TLS_CERT_FILE || ''
+  if (Boolean(tlsKeyFile) !== Boolean(tlsCertFile)) {
+    throw new Error('TLS_KEY_FILE 和 TLS_CERT_FILE 必须同时配置')
+  }
+  const scheme = tlsKeyFile ? 'https' : 'http'
+  const server = tlsKeyFile
+    ? https.createServer({
+      key: fs.readFileSync(tlsKeyFile),
+      cert: fs.readFileSync(tlsCertFile),
+      minVersion: 'TLSv1.2',
+    }, app)
+    : app
+  server.listen(port, () => {
+    console.log('看板服务已启动：' + scheme + '://127.0.0.1:' + port)
   })
   if (!weeklyMail) {
     console.log('[backup] 已关闭每周邮件')

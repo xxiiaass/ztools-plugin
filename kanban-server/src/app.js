@@ -1,17 +1,25 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { fileIsKanbanBackup, openDb, readSnapshot } from './db.js'
 import { applyOps } from './ops.js'
 import nodemailer from 'nodemailer'
 import { readSmtp, sendBackup, snapshotFile } from './backup.js'
 
+const here = path.dirname(fileURLToPath(import.meta.url))
+
 export function createApp(db, options) {
   const state = options.box || { db }
   state.db = db
   const app = express()
   const token = options.token
+
+  const mobileDir = options.mobileDir || path.join(here, '..', '..', 'kanban-mobile')
+  if (fs.existsSync(path.join(mobileDir, 'index.html'))) {
+    app.use('/m', express.static(mobileDir, { index: 'index.html', maxAge: '5m' }))
+  }
 
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*')
