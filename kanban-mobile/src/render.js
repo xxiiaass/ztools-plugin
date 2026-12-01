@@ -153,7 +153,10 @@ export function layerHtml(store, ui) {
   const top = stack[stack.length - 1]
   const anim = ui.sheetAnim ? ' anim' : ''
   const tall = top.kind === 'detail' || top.kind === 'settings' ? ' tall' : ''
-  return `<div class="backdrop" data-act="backdrop"></div>
+  // 重绘已打开的弹层时，遮罩若重播淡入动画会让背景一闪一闪。
+  // 只有首次打开（backdropFresh 不为 false）才带 fade 动画。
+  const backdropAnim = ui.backdropFresh === false ? ' no-anim' : ''
+  return `<div class="backdrop${backdropAnim}" data-act="backdrop"></div>
     <div class="sheets">
       <section class="sheet${tall}${anim}" data-sheet="${top.kind}">
         <div class="grab" data-drag="grab"></div>

@@ -116,6 +116,15 @@ export function setUi(patch) {
   emit()
 }
 
+// 滑动切列专用：只更新当前列并持久化，不触发全量重绘。
+// 因为所有列已在 DOM 里，切换只需 CSS transform 过渡；一旦重绘，
+// track 节点被替换，过渡动画会被吞掉，看起来就是生硬跳变。
+export function selectList(listId) {
+  if (!listId || store.ui.listId === listId) return
+  store.ui.listId = listId
+  persist()
+}
+
 export function activeList() {
   return store.snapshot.lists.find((list) => list.id === store.ui.listId) || null
 }

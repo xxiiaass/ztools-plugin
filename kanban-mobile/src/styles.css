@@ -231,13 +231,16 @@ p { margin: 0; }
 .hint.center { margin-top: 20px; text-align: center; }
 
 .backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(12, 16, 22, .42); animation: fade .22s ease; }
+.backdrop.no-anim { animation: none; }
 .sheets { position: fixed; left: 0; right: 0; bottom: var(--kb); z-index: 41; display: flex; justify-content: center; pointer-events: none; }
 .sheet {
-  display: flex; flex-direction: column; width: 100%; max-width: 560px; max-height: 88dvh;
+  display: flex; flex-direction: column; width: 100%; max-width: 560px;
+  /* 软键盘弹出时 --kb 变大，扣掉它才不会把弹层顶部顶出屏幕 */
+  max-height: calc(88dvh - var(--kb));
   background: var(--surface); border-radius: 22px 22px 0 0; box-shadow: var(--shadow-sheet);
   pointer-events: auto; overflow: hidden; padding-bottom: var(--safe-bottom);
 }
-.sheet.tall { height: 92dvh; max-height: 92dvh; }
+.sheet.tall { height: calc(92dvh - var(--kb)); max-height: calc(92dvh - var(--kb)); }
 .sheet.anim { animation: sheet-in .28s cubic-bezier(.32, .72, 0, 1); }
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }

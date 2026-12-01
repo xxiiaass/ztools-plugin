@@ -1,5 +1,5 @@
 import {
-  store, start, act, setUi, onChange, sync, saveConnection, backupNow,
+  store, start, act, setUi, selectList, onChange, sync, saveConnection, backupNow,
   importBackup, clearDemo, createProject, createList, createCard,
 } from './store.js'
 import { boardHtml, layerHtml } from './render.js'
@@ -94,6 +94,8 @@ function paintBoard() {
 
 function paintLayer() {
   const focus = captureFocus()
+  // 弹层已经打开时重绘，不要重播遮罩淡入动画，否则背景会一闪一闪
+  ui.backdropFresh = !layerEl.querySelector('.backdrop')
   layerEl.innerHTML = layerHtml(store, ui)
   document.body.classList.toggle('locked', ui.stack.length > 0)
   ui.sheetAnim = false
@@ -914,8 +916,22 @@ document.addEventListener('touchend', () => {
   swipe = null
   if (swiped) suppressNextClick(240)
   if (targetId && targetId !== store.ui.listId) {
-    setUi({ listId: targetId })
-    paint()
+    // 不重绘整个看板：否则刚设置的 transform 过渡会被新 track 吞掉，
+    // 变成生硬跳变。只更新状态、chips 高亮和滚动位置。
+    selectList(targetId)
+    const chips = document.querySelector('#chips')
+    chips?.querySelectorAll('.chip[data-act="pick-list"]').forEach((chip) => {
+      chip.classList.toggle('on', chip.dataset.id === targetId)
+    })
+    if (chips) {
+      const active = chips.querySelector('.chip.on')
+      if (active) {
+        const left = active.offsetLeft - 16
+        if (left < chips.scrollLeft || left + active.offsetWidth > chips.scrollLeft + chips.clientWidth) {
+          chips.scrollLeft = Math.max(0, left)
+        }
+      }
+    }
   }
 }, { passive: true })
 
